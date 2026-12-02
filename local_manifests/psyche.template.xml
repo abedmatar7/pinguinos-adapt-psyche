@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <!-- Replace target_owner / revisions with your adapted forks after running adapt-trees.yml -->
+  <remote name="psyche-upstream" fetch="https://github.com/" />
+
+  <!-- Device trees (adapt to AOSPA/PenguinOS first via adapt-trees.yml) -->
+  <project path="device/xiaomi/psyche"
+           name="xiaomi-psyche-dev/android_device_xiaomi_psyche"
+           remote="psyche-upstream"
+           revision="HEAD" />
+  <project path="device/xiaomi/sm8250-common"
+           name="xiaomi-psyche-dev/android_device_xiaomi_sm8250-common"
+           remote="psyche-upstream"
+           revision="HEAD" />
+
+  <!-- Vendor trees (Rocky7842 maintains lineage-24.0 / Android 17 blobs for psyche) -->
+  <project path="vendor/xiaomi/psyche"
+           name="Rocky7842/proprietary_vendor_xiaomi_psyche"
+           remote="psyche-upstream"
+           revision="lineage-24.0" />
+  <project path="vendor/xiaomi/sm8250-common"
+           name="xiaomi-psyche-dev/proprietary_vendor_xiaomi_sm8250-common"
+           remote="psyche-upstream"
+           revision="HEAD" />
+
+  <!-- Kernel & Xiaomi hardware HALs -->
+  <project path="kernel/xiaomi/sm8250"
+           name="xiaomi-psyche-dev/android_kernel_xiaomi_sm8250"
+           remote="psyche-upstream"
+           revision="HEAD" />
+  <project path="hardware/xiaomi"
+           name="xiaomi-psyche-dev/android_hardware_xiaomi"
+           remote="psyche-upstream"
+           revision="HEAD" />
+</manifest>
