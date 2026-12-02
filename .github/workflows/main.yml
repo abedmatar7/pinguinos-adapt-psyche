@@ -1,0 +1,157 @@
+name: Adapt LineageOS Trees to PenguinOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      penguin_branch:
+        description: "Project-PenguinOS branch"
+        required: true
+        default: "celerity"
+      upstream_device_repo:
+        description: "Upstream psyche device tree (owner/repo)"
+        required: true
+        default: "xiaomi-psyche-dev/android_device_xiaomi_psyche"
+      upstream_device_branch:
+        description: "Upstream psyche branch (leave blank for default branch)"
+        required: false
+        default: ""
+      upstream_common_repo:
+        description: "Upstream sm8250-common tree (owner/repo)"
+        required: true
+        default: "xiaomi-psyche-dev/android_device_xiaomi_sm8250-common"
+      upstream_common_branch:
+        description: "Upstream sm8250-common branch (leave blank for default branch)"
+        required: false
+        default: ""
+      vendor_psyche_repo:
+        description: "Vendor psyche repo (owner/repo)"
+        required: true
+        default: "Rocky7842/proprietary_vendor_xiaomi_psyche"
+      vendor_psyche_branch:
+        description: "Vendor psyche branch"
+        required: true
+        default: "lineage-24.0"
+      vendor_common_repo:
+        description: "Vendor sm8250-common repo (owner/repo)"
+        required: true
+        default: "xiaomi-psyche-dev/proprietary_vendor_xiaomi_sm8250-common"
+      kernel_repo:
+        description: "Kernel sm8250 repo (owner/repo)"
+        required: true
+        default: "xiaomi-psyche-dev/android_kernel_xiaomi_sm8250"
+      hw_xiaomi_repo:
+        description: "hardware_xiaomi repo (owner/repo)"
+        required: true
+        default: "xiaomi-psyche-dev/android_hardware_xiaomi"
+      target_owner:
+        description: "Your GitHub username/org for adapted repos in local_manifests & optional push"
+        required: false
+        default: "abedmatar7"
+      push_to_github:
+        description: "Push adapted trees to target_owner/android_device_xiaomi_* (requires PUSH_TOKEN secret)"
+        type: boolean
+        default: false
+
+jobs:
+  adapt:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout adapter repo
+        uses: actions/checkout@v4
+
+      - name: Clone Project-PenguinOS reference repos (celerity)
+        run: |
+          mkdir -p work/ref work/trees out
+          git clone --depth 1 -b "${{ inputs.penguin_branch }}" \
+            https://github.com/Project-PenguinOS/android_vendor_aospa.git work/ref/vendor_aospa
+          git clone --depth 1 -b "${{ inputs.penguin_branch }}" \
+            https://github.com/Project-PenguinOS/device_qcom_common.git work/ref/device_qcom_common || true
+
+      - name: Clone upstream LineageOS psyche & sm8250-common trees
+        run: |
+          if [ -n "${{ inputs.upstream_device_branch }}" ]; then
+            git clone --depth 5 -b "${{ inputs.upstream_device_branch }}" \
+              "https://github.com/${{ inputs.upstream_device_repo }}.git" work/trees/device_xiaomi_psyche
+          else
+            git clone --depth 5 \
+              "https://github.com/${{ inputs.upstream_device_repo }}.git" work/trees/device_xiaomi_psyche
+          fi
+
+          if [ -n "${{ inputs.upstream_common_branch }}" ]; then
+            git clone --depth 5 -b "${{ inputs.upstream_common_branch }}" \
+              "https://github.com/${{ inputs.upstream_common_repo }}.git" work/trees/device_xiaomi_sm8250-common
+          else
+            git clone --depth 5 \
+              "https://github.com/${{ inputs.upstream_common_repo }}.git" work/trees/device_xiaomi_sm8250-common
+          fi
+
+      - name: Run PenguinOS tree adaptation & conflict audit
+        run: |
+          OWNER="${{ inputs.target_owner }}"
+          DEV_REPO="${OWNER}/android_device_xiaomi_psyche"
+          COM_REPO="${OWNER}/android_device_xiaomi_sm8250-common"
+          if [ "${{ inputs.push_to_github }}" != "true" ]; then
+            DEV_REPO="${{ inputs.upstream_device_repo }}"
+            COM_REPO="${{ inputs.upstream_common_repo }}"
+          fi
+
+          python3 scripts/adapt_trees.py \
+            --device-dir work/trees/device_xiaomi_psyche \
+            --common-dir work/trees/device_xiaomi_sm8250-common \
+            --vendor-aospa-dir work/ref/vendor_aospa \
+            --qcom-common-dir work/ref/device_qcom_common \
+            --out-manifest out/psyche.xml \
+            --out-report out/AUDIT_REPORT.md \
+            --device-repo "$DEV_REPO" \
+            --device-branch "${{ inputs.penguin_branch }}" \
+            --common-repo "$COM_REPO" \
+            --common-branch "${{ inputs.penguin_branch }}" \
+            --vendor-psyche-repo "${{ inputs.vendor_psyche_repo }}" \
+            --vendor-psyche-branch "${{ inputs.vendor_psyche_branch }}" \
+            --vendor-common-repo "${{ inputs.vendor_common_repo }}" \
+            --kernel-repo "${{ inputs.kernel_repo }}" \
+            --hw-xiaomi-repo "${{ inputs.hw_xiaomi_repo }}"
+
+          git -C work/trees/device_xiaomi_psyche diff > out/psyche_adaptation.patch || true
+          git -C work/trees/device_xiaomi_sm8250-common diff > out/sm8250_common_adaptation.patch || true
+          cat out/AUDIT_REPORT.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package adapted trees
+        run: |
+          tar -czf out/adapted-device-trees.tar.gz \
+            --exclude='.git' \
+            -C work/trees device_xiaomi_psyche device_xiaomi_sm8250-common
+
+      - name: Optionally push adapted branches to GitHub
+        if: ${{ inputs.push_to_github == true }}
+        env:
+          PUSH_TOKEN: ${{ secrets.PUSH_TOKEN }}
+        run: |
+          if [ -z "$PUSH_TOKEN" ]; then
+            echo "ERROR: PUSH_TOKEN secret is not set."
+            exit 1
+          fi
+          git config --global user.name "PenguinOS Adapter Bot"
+          git config --global user.email "actions@users.noreply.github.com"
+
+          for pair in \
+            "work/trees/device_xiaomi_psyche:${{ inputs.target_owner }}/android_device_xiaomi_psyche" \
+            "work/trees/device_xiaomi_sm8250-common:${{ inputs.target_owner }}/android_device_xiaomi_sm8250-common"; do
+            dir="${pair%%:*}"
+            repo="${pair#*:}"
+            git -C "$dir" checkout -B "${{ inputs.penguin_branch }}"
+            git -C "$dir" add -A
+            git -C "$dir" commit -m "psyche: Automated initial adaptation for PenguinOS (${{ inputs.penguin_branch }})" || true
+            git -C "$dir" push --force "https://x-access-token:${PUSH_TOKEN}@github.com/${repo}.git" "${{ inputs.penguin_branch }}"
+          done
+
+      - name: Upload adapted trees, local manifest, and audit report
+        uses: actions/upload-artifact@v4
+        with:
+          name: adapted-psyche-penguinos
+          path: |
+            out/psyche.xml
+            out/AUDIT_REPORT.md
+            out/psyche_adaptation.patch
+            out/sm8250_common_adaptation.patch
+            out/adapted-device-trees.tar.gz
